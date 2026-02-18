@@ -1,0 +1,518 @@
+<?php
+session_start();
+include("includes/db_connection.php");
+
+// Include Dompdf for PDF generation
+require 'dompdf/autoload.inc.php';
+use Dompdf\Dompdf;
+
+// Include the mailer configuration
+require 'mailer.php'; // Ensure this path is correct
+
+// Include Admin Header
+include("includes/admin_header.php");
+
+$clinical_id = $_GET['query_id'] ?? null;
+if (!$clinical_id) {
+    die("Clinical query ID is required.");
+}
+
+// Retrieve necessary data
+$sql = "SELECT cc.*, u.*
+        FROM claimsqueries cc
+        JOIN users u ON cc.user_id = u.user_id
+        WHERE cc.clinical_id = ?";
+$stmt = $conn->prepare($sql);
+if (!$stmt) {
+    die("SQL Error: " . $conn->error);
+}
+$stmt->bind_param("i", $clinical_id);
+$stmt->execute();
+$result = $stmt->get_result();
+if ($result->num_rows === 0) {
+    die("Invalid clinical query ID.");
+}
+$queryData = $result->fetch_assoc();
+$user_id = $queryData['user_id'];
+
+// Initialize message variables
+$successMessage = '';
+$errorMessage = '';
+$errors = [];
+
+// Function to handle file uploads
+function uploadFiles($inputName, $uploadDir) {
+    global $errors;
+    $uploadedFiles = [];
+
+    // Ensure the upload directory exists
+    if (!is_dir($uploadDir)) {
+        if (!mkdir($uploadDir, 0777, true)) {
+            $errors[] = "Failed to create directory $uploadDir.";
+            return [];
+        }
+    }
+
+    if (isset($_FILES[$inputName]) && is_array($_FILES[$inputName]['name'])) {
+        foreach ($_FILES[$inputName]['tmp_name'] as $index => $tmpName) {
+            if ($_FILES[$inputName]['error'][$index] === UPLOAD_ERR_OK) {
+                $originalName = basename($_FILES[$inputName]['name'][$index]);
+                $fileExtension = pathinfo($originalName, PATHINFO_EXTENSION);
+                $fileName = time() . '_' . uniqid() . '.' . $fileExtension;
+                $targetPath = $uploadDir . $fileName;
+
+                if (move_uploaded_file($tmpName, $targetPath)) {
+                    $uploadedFiles[] = $targetPath;
+                } else {
+                    $errors[] = "Failed to move uploaded file $originalName.";
+                }
+            } elseif ($_FILES[$inputName]['error'][$index] !== UPLOAD_ERR_NO_FILE) {
+                $errors[] = "File upload error: " . $_FILES[$inputName]['error'][$index];
+            }
+        }
+
+        // Return the array of uploaded file paths
+        return $uploadedFiles;
+
+    } else {
+        // No files uploaded
+        return [];
+    }
+}
+
+// Function to send admin email to user
+function sendAdminEmail($conn, $clinical_id, &$successMessage, &$errors) {
+    // Retrieve user data
+    $sql = "SELECT cc.*, u.*
+            FROM claimsqueries cc
+            JOIN users u ON cc.user_id = u.user_id
+            WHERE cc.clinical_id = ?";
+    $stmt = $conn->prepare($sql);
+    if (!$stmt) {
+        $errors[] = "SQL Error: " . $conn->error;
+        return;
+    }
+    $stmt->bind_param("i", $clinical_id);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    if ($result->num_rows === 0) {
+        $errors[] = "Invalid clinical query ID.";
+        return;
+    }
+    $queryData = $result->fetch_assoc();
+
+    $to = $queryData['email'];
+    $subject = "Request for Additional Information - VAHSA";
+
+    // Sanitize admin input
+    $adminMessage = trim($_POST['admin_message'] ?? '');
+    if (empty($adminMessage)) {
+        $errors[] = "Email message cannot be empty.";
+        return;
+    }
+
+    // Prepare the email message in HTML format
+    $message = "
+        <html>
+        <head>
+            <title>Request for Additional Information</title>
+            <style>
+                body { font-family: Arial, sans-serif; color: #333; }
+                .email-container { max-width: 600px; margin: 0 auto; padding: 20px; }
+                .email-header { background-color: #f4f4f4; padding: 20px; text-align: center; }
+                .email-content { padding: 20px; }
+                .email-footer { background-color: #f4f4f4; padding: 20px; text-align: center; font-size: 12px; color: #777; }
+                a { color: #3498db; text-decoration: none; }
+            </style>
+        </head>
+        <body>
+            <div class='email-container'>
+                <div class='email-header'>
+                    <h2>Value Added Healthcare SA</h2>
+                </div>
+                <div class='email-content'>
+                    <p>Dear " . htmlspecialchars($queryData['first_name']) . " " . htmlspecialchars($queryData['last_name']) . ",</p>
+                    <p>" . nl2br(htmlspecialchars($adminMessage)) . "</p>
+                    <p>Please provide the additional information at your earliest convenience.</p>
+                    <p><a href='https://valueaddedhealthcaresa.com/user_dashboard.php'>VAHSA Dashboard</a></p>
+                    <p>Best regards,<br>Value Added Healthcare SA Team</p>
+                </div>
+                <div class='email-footer'>
+                    &copy; " . date('Y') . " Value Added Healthcare SA. All rights reserved.
+                </div>
+            </div>
+        </body>
+        </html>
+    ";
+
+    // Send the email using the sendEmail function from mailer.php
+    $mailSent = sendEmail($to, $subject, $message);
+
+    if ($mailSent) {
+        $successMessage = "Email notification sent successfully.";
+    } else {
+        $errors[] = "Failed to send email notification.";
+    }
+}
+
+// Process form submissions
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // Determine which form was submitted
+    if (isset($_POST['submit_reports'])) {
+        // Handle Reports Submission
+
+        // Upload pre-reports, final reports, and additional documents
+        $preReportFiles = uploadFiles('pre_reports', 'uploads/pre_reports/');
+        $finalReportFiles = uploadFiles('final_reports', 'uploads/final_reports/');
+        $additionalDocumentsFiles = uploadFiles('additional_documents', 'uploads/additional_documents/');
+
+        // Proceed if there are no upload errors
+        if (empty($errors)) {
+            // Generate invoice using Dompdf
+            $dompdf = new Dompdf();
+
+            // Prepare HTML content for the invoice using data from the claimsqueries and users table
+            $invoiceHtml = '
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <title>Professional Invoice</title>
+                <style>
+                    body { font-family: DejaVu Sans, sans-serif; }
+                    .invoice-box {
+                        max-width: 800px;
+                        margin: auto;
+                        padding: 30px;
+                        border: 1px solid #eee;
+                        box-shadow: 0 0 10px rgba(0, 0, 0, .15);
+                        font-size: 16px;
+                        line-height: 24px;
+                        color: #555;
+                    }
+                    .invoice-box table {
+                        width: 100%;
+                        line-height: inherit;
+                        text-align: left;
+                    }
+                    .invoice-box table td {
+                        padding: 5px;
+                        vertical-align: top;
+                    }
+                    .invoice-box table tr td:nth-child(2) {
+                        text-align: right;
+                    }
+                    .invoice-box table tr.top table td {
+                        padding-bottom: 20px;
+                    }
+                    .invoice-box table tr.information table td {
+                        padding-bottom: 40px;
+                    }
+                    .invoice-box table tr.heading td {
+                        background: #eee;
+                        border-bottom: 1px solid #ddd;
+                        font-weight: bold;
+                    }
+                    .invoice-box table tr.details td {
+                        padding-bottom: 20px;
+                    }
+                    .invoice-box table tr.item td{
+                        border-bottom: 1px solid #eee;
+                    }
+                    .invoice-box table tr.item.last td {
+                        border-bottom: none;
+                    }
+                    .invoice-box table tr.total td:nth-child(2) {
+                        border-top: 2px solid #eee;
+                        font-weight: bold;
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="invoice-box">
+                    <table cellpadding="0" cellspacing="0">
+                        <tr class="top">
+                            <td colspan="2">
+                                <table>
+                                    <tr>
+                                        <td class="title">
+                                            <h1>VAHSA Invoice</h1>
+                                        </td>
+                                        <td>
+                                            Invoice #: ' . htmlspecialchars($queryData['invoice_id'] ?? '') . '<br>
+                                            Created: ' . date('F d, Y') . '<br>
+                                        </td>
+                                    </tr>
+                                </table>
+                            </td>
+                        </tr>
+
+                        <tr class="information">
+                            <td colspan="2">
+                                <table>
+                                    <tr>
+                                        <td>
+                                            VAHSA<br>
+                                            36b West Road<br>
+                                            Glen Austin AH, Midrand, South Africa
+                                        </td>
+
+                                        <td>
+                                            ' . htmlspecialchars($queryData['first_name'] . ' ' . $queryData['last_name']) . '<br>
+                                            ' . htmlspecialchars($queryData['email']) . '<br>
+                                            ' . htmlspecialchars($queryData['address']) . '
+                                        </td>
+                                    </tr>
+                                </table>
+                            </td>
+                        </tr>
+
+                        <tr class="heading">
+                            <td>Query Details</td>
+                            <td></td>
+                        </tr>
+
+                        <tr class="item">
+                            <td>Query Type</td>
+                            <td>' . htmlspecialchars($queryData['query_type']) . '</td>
+                        </tr>
+                        <tr class="item">
+                            <td>Query Description</td>
+                            <td>' . htmlspecialchars($queryData['query_description']) . '</td>
+                        </tr>
+                        <tr class="item">
+                            <td>Diagnosis Code</td>
+                            <td>' . htmlspecialchars($queryData['diagnosis_code']) . '</td>
+                        </tr>
+                        <tr class="item last">
+                            <td>Procedure Code</td>
+                            <td>' . htmlspecialchars($queryData['procedure_code']) . '</td>
+                        </tr>
+
+                        <tr class="heading">
+                            <td>Payment Details</td>
+                            <td></td>
+                        </tr>
+
+                        <tr class="item">
+                            <td>Query Price</td>
+                            <td>R' . number_format($queryData['query_price'] ?? 0.00, 2) . '</td>
+                        </tr>
+
+                        <tr class="total">
+                            <td></td>
+                            <td>Total: R' . number_format($queryData['total_price'] ?? 0.00, 2) . '</td>
+                        </tr>
+                    </table>
+                </div>
+            </body>
+            </html>';
+
+            $dompdf->loadHtml($invoiceHtml);
+            $dompdf->setPaper('A4', 'portrait');
+            $dompdf->render();
+
+            // Save the PDF to a file
+            $invoiceDir = 'uploads/invoices/';
+            if (!is_dir($invoiceDir)) {
+                if (!mkdir($invoiceDir, 0777, true)) {
+                    $errors[] = "Failed to create directory $invoiceDir.";
+                }
+            }
+            $invoiceFileName = 'invoice_' . $queryData['invoice_id'] . '_' . time() . '.pdf';
+            $invoicePath = $invoiceDir . $invoiceFileName;
+            if (file_put_contents($invoicePath, $dompdf->output()) === false) {
+                $errors[] = "Failed to save invoice PDF.";
+            }
+
+            if (empty($errors)) {
+                // Convert file paths to JSON strings
+                $preReportPaths = json_encode($preReportFiles);
+                $finalReportPaths = json_encode($finalReportFiles);
+                $additionalDocumentsPaths = json_encode($additionalDocumentsFiles);
+
+                // Insert into reports table
+                $insertSql = "
+                    INSERT INTO reports (user_id, clinical_id, pre_reports, final_reports, additional_documents, invoice, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, NOW())
+                ";
+
+                $insertStmt = $conn->prepare($insertSql);
+                if (!$insertStmt) {
+                    $errors[] = "Insert SQL Error: " . $conn->error;
+                } else {
+                    $insertStmt->bind_param(
+                        "iissss",
+                        $user_id,
+                        $clinical_id,
+                        $preReportPaths,
+                        $finalReportPaths,
+                        $additionalDocumentsPaths,
+                        $invoicePath
+                    );
+
+                    if ($insertStmt->execute()) {
+                        $successMessage = "Reports uploaded and invoice generated successfully.";
+                    } else {
+                        $errors[] = "Error: Unable to upload reports. " . $insertStmt->error;
+                    }
+                }
+
+                // Update claimsqueries status
+                $updateStatusSql = "UPDATE claimsqueries SET status = 'Awaiting User Approval' WHERE clinical_id = ?";
+                $updateStatusStmt = $conn->prepare($updateStatusSql);
+                if (!$updateStatusStmt) {
+                    $errors[] = "Update Status SQL Error: " . $conn->error;
+                } else {
+                    $updateStatusStmt->bind_param("i", $clinical_id);
+                    if (!$updateStatusStmt->execute()) {
+                        $errors[] = "Error updating status: " . $updateStatusStmt->error;
+                    }
+                }
+
+                // Send Automated Email to User with the Invoice Attached
+                if (empty($errors)) {
+                    $to = $queryData['email'];
+                    $subject = "VAHSA - Your Query Status Updated to Awaiting User Approval";
+
+                    // Prepare the email message in HTML format
+                    $message = "
+                        <html>
+                        <head>
+                            <title>VAHSA Query Status Update</title>
+                            <style>
+                                body { font-family: Arial, sans-serif; color: #333; }
+                                .email-container { max-width: 600px; margin: 0 auto; padding: 20px; }
+                                .email-header { background-color: #f4f4f4; padding: 20px; text-align: center; }
+                                .email-content { padding: 20px; }
+                                .email-footer { background-color: #f4f4f4; padding: 20px; text-align: center; font-size: 12px; color: #777; }
+                                a { color: #3498db; text-decoration: none; }
+                            </style>
+                        </head>
+                        <body>
+                            <div class='email-container'>
+                                <div class='email-header'>
+                                    <h2>Value Added Healthcare SA</h2>
+                                </div>
+                                <div class='email-content'>
+                                    <p>Dear " . htmlspecialchars($queryData['first_name']) . " " . htmlspecialchars($queryData['last_name']) . ",</p>
+                                    <p>Your query status has been updated to <strong>Awaiting User Approval</strong>.</p>
+                                    <p>Please log in to your dashboard to review and proceed.</p>
+                                    <p><a href='https://valueaddedhealthcaresa.com/user_dashboard.php'>VAHSA Dashboard</a></p>
+                                    <p>Best regards,<br>Value Added Healthcare SA Team</p>
+                                </div>
+                                <div class='email-footer'>
+                                    &copy; " . date('Y') . " Value Added Healthcare SA. All rights reserved.
+                                </div>
+                            </div>
+                        </body>
+                        </html>
+                    ";
+
+                    // Attach the invoice PDF
+                    $attachments = [$invoicePath];
+
+                    // Send the email using the sendEmail function from mailer.php
+                    $mailSent = sendEmail($to, $subject, $message, $attachments);
+                    if ($mailSent) {
+                        $successMessage .= " Email notification sent successfully.";
+                    } else {
+                        $errors[] = "Failed to send email notification.";
+                    }
+                }
+            }
+
+            if (!empty($errors)) {
+                $errorMessage = implode("\n", $errors);
+            }
+        }
+    } elseif (isset($_POST['send_email'])) {
+        // Handle Admin Email Submission
+        sendAdminEmail($conn, $clinical_id, $successMessage, $errors);
+        if (!empty($errors)) {
+            $errorMessage = implode("\n", $errors);
+        }
+    }
+}
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Upload Reports</title>
+    <!-- Include Bootstrap CSS for styling (optional) -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- SweetAlert2 CSS -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
+</head>
+<body>
+    <div class="container mt-5">
+        <h1>Manage Clinical Query</h1>
+
+        <!-- Upload Reports Form -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h2>Upload Preliminary and Final Reports</h2>
+            </div>
+            <div class="card-body">
+                <form action="preliminary_report.php?query_id=<?php echo htmlspecialchars($clinical_id); ?>" method="POST" enctype="multipart/form-data">
+                    <div class="mb-3">
+                        <label for="pre_reports" class="form-label">Upload Pre-Report(s):</label>
+                        <input type="file" name="pre_reports[]" multiple class="form-control">
+                    </div>
+                    <div class="mb-3">
+                        <label for="final_reports" class="form-label">Upload Final Report(s):</label>
+                        <input type="file" name="final_reports[]" multiple class="form-control">
+                    </div>
+                    <div class="mb-3">
+                        <label for="additional_documents" class="form-label">Upload Additional Document(s):</label>
+                        <input type="file" name="additional_documents[]" multiple class="form-control">
+                    </div>
+                    <button type="submit" name="submit_reports" class="btn btn-primary">Submit Reports</button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Send Email Form -->
+        <div class="card">
+            <div class="card-header">
+                <h2>Send Email to User</h2>
+            </div>
+            <div class="card-body">
+                <form action="preliminary_report.php?query_id=<?php echo htmlspecialchars($clinical_id); ?>" method="POST">
+                    <div class="mb-3">
+                        <label for="admin_message" class="form-label">Message:</label>
+                        <textarea name="admin_message" class="form-control" rows="5" required></textarea>
+                    </div>
+                    <button type="submit" name="send_email" class="btn btn-secondary">Send Email</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Include SweetAlert2 JS -->
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', function() {
+        <?php if (!empty($successMessage)) { ?>
+            Swal.fire({
+                icon: 'success',
+                title: 'Success',
+                html: '<?php echo addslashes($successMessage); ?>'
+            });
+        <?php } elseif (!empty($errorMessage)) { ?>
+            Swal.fire({
+                icon: 'error',
+                title: 'Error',
+                html: '<?php echo addslashes($errorMessage); ?>'
+            });
+        <?php } ?>
+    });
+    </script>
+</body>
+</html>
+<?php
+// Include Admin Footer
+include("includes/admin_footer.php");
+?>

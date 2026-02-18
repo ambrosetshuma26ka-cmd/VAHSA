@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Header</title>
+    <style>
+        header {
+            background-color: #003f7d;
+        }
+body {
+    font-family: Arial, sans-serif;
+}
+        .navbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 30px;
+        }
+
+        .logo {
+            color: white;
+            font-size: 24px;
+            font-weight: bold;
+        }
+
+        .nav-links {
+            list-style-type: none;
+            display: flex;
+        }
+
+        .nav-links li {
+            margin: 0 15px;
+        }
+
+        .nav-links a {
+            text-decoration: none;
+            color: white;
+            font-size: 16px;
+        }
+
+        .auth-buttons {
+            display: flex;
+            align-items: center;
+        }
+
+        .login {
+            color: white;
+            text-decoration: none;
+            padding: 8px 16px;
+            background-color: #1c658c;
+            border-radius: 4px;
+        }
+
+        .user-icon img {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            margin-left: 10px;
+        }
+
+        /* Hamburger icon */
+        .navbar-toggler {
+             display: none;
+    border: none;
+    background: none;
+    color: white;
+    font-size: 28px;
+    position: absolute;
+    top: 20px;
+    right: 20px; /* Position hamburger icon on the right */
+    z-index: 10000; /* Ensure it's above the sidebar */
+        
+        }
+.navbar-toggler.hidden {
+    display: none;
+}
+        /* Mobile sidebar */
+        .side-menu {
+            height: 100%;
+            width: 0;
+            position: fixed;
+            top: 0;
+            right: 0;
+            background-color: #003f7d;
+            overflow-x: hidden;
+            transition: width 0.5s ease;
+            padding-top: 60px;
+            z-index: 9999;
+        }
+
+        .side-menu.active {
+            width: 250px;
+        }
+
+        .side-menu a {
+            text-decoration: none;
+            color: white;
+            display: block;
+            font-size: 16px;
+            margin: 10px 20px;
+            padding: 8px 16px;
+        }
+
+        .close-btn {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            font-size: 36px;
+            color: white;
+        }
+
+        /* Profile dropdown */
+        .profile-dropdown {
+            display: none;
+            position: absolute;
+            background-color: #003f7d;
+            z-index: 1000;
+            padding: 10px;
+            right: 0;
+            transition: opacity 0.3s ease, visibility 0.3s ease;
+            opacity: 0;
+            visibility: hidden;
+        }
+
+        .profile-dropdown.show {
+            display: block;
+            opacity: 1;
+            visibility: visible;
+        }
+
+        /* Media queries */
+        @media (max-width: 768px) {
+            .nav-links {
+                display: none;
+            }
+
+            .navbar-toggler {
+                display: block;
+            }
+
+            .auth-buttons {
+                display: none;
+            }
+        }
+
+        @media (min-width: 769px) {
+            .side-menu {
+                display: none;
+            }
+
+            .nav-links {
+                display: flex;
+            }
+
+            .auth-buttons {
+                display: flex;
+            }
+        }/* Header Styling */
+header {
+    height: 80px; /* Fixed height for consistency */
+    width: 100%;
+    background-color: #003f7d;
+    color: white;
+    display: flex;
+    align-items: center; /* Center content vertically */
+    padding: 0 20px; /* Consistent padding */
+    box-sizing: border-box;
+}
+    </style>
+</head>
+<body>
+    <header>
+        <nav class="navbar">
+    <a href="dashboard.php" style="text-decoration: none; color: inherit;">
+        <div class="logo">VAHSA</div>
+    </a>
+</nav>          <!-- Hamburger menu for mobile -->
+            <button class="navbar-toggler">&#9776;</button>
+
+            <ul class="nav-links">
+                <li><a href="manage_courses.php">Manage Training Courses</a></li>
+                <li><a href="manageClinical.php">Manage Claims and Clinical Codes</a></li>
+                <li><a href="manage_medico_legal.php">Manage Medicolegal Services</a></li>
+                <li><a href="admin_newsletter.php">Manage NewsLetters</a></li>
+            </ul>
+
+            <div class="auth-buttons">
+                <?php if (isset($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true): ?>
+                    <div class="user-icon" style="display: flex; align-items: center;">
+                        <img src="images/Picture7.png" alt="User Icon" style="cursor: pointer;">
+                        <span style="color: white; margin-left: 10px;"><?php echo $_SESSION['admin_username']; ?></span>
+                        <div class="profile-dropdown">
+                            <a href="edit_profile.php" style="color: white; padding: 8px 16px; display: block; text-decoration: none;">Edit Profile</a>
+                            <a href="admin_logout.php" class="logout" style="color: white; padding: 8px 16px; display: block; text-decoration: none;">Log Out</a>
+                        </div>
+                    </div>
+                <?php else: ?>
+                    <a href="admin_login.php" class="login">Log In</a>
+                <?php endif; ?>
+            </div>
+        </nav>
+
+        <!-- Sidebar for mobile -->
+        <div class="side-menu">
+            <a href="javascript:void(0)" class="close-btn">&times;</a>
+            <?php if (isset($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true): ?>
+                <a href="edit_profile.php" class="user-icon">Profile</a>
+                <a href="admin_logout.php" class="logout">Log Out</a>
+            <?php else: ?>
+                <a href="admin_login.php" class="login">Log In</a>
+            <?php endif; ?>
+            <a href="manage_courses.php">Manage Training Courses</a>
+            <a href="manageClinical.php">Manage Claims and Clinical Codes</a>
+            <a href="manage_medico_legal.php">Manage Medicolegal Services</a>
+          <a href="admin_newsletter.php">Manage NewsLetters</a>
+        </div>
+    </header>
+
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script>
+       $(document).ready(function () {
+    // Toggle the side menu and hamburger icon
+    $(".navbar-toggler").click(function () {
+        $(".side-menu").toggleClass("active");
+        $(".navbar-toggler").toggleClass("hidden"); // Hide hamburger icon when sidebar opens
+    });
+
+    // Close side menu
+    $(".close-btn").click(function () {
+        $(".side-menu").removeClass("active");
+        $(".navbar-toggler").removeClass("hidden"); // Show hamburger icon when sidebar closes
+    });
+
+    // Toggle profile dropdown on user icon click
+    $(".user-icon").click(function (e) {
+        e.stopPropagation();
+        $(".profile-dropdown").toggleClass("show");
+    });
+
+    // Close dropdown on outside click
+    $(document).click(function () {
+        $(".profile-dropdown").removeClass("show");
+    });
+
+    // Hide side menu on resize
+    $(window).resize(function() {
+        if ($(window).width() > 768) {
+            $(".side-menu").removeClass("active");
+            $(".navbar-toggler").removeClass("hidden"); // Ensure hamburger icon is visible on larger screens
+            $(".nav-links").css("display", "flex");
+            $(".auth-buttons").css("display", "flex");
+        } else {
+            $(".nav-links").css("display", "none");
+            $(".auth-buttons").css("display", "none");
+        }
+    });
+});
+    </script>
+</body>
+</html>
